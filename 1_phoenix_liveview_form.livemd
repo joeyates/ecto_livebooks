@@ -1,0 +1,72 @@
+# 1. Phoenix LiveView Form
+
+```elixir
+Mix.install(
+  [
+    {:example, ">= 0.0.0", path: "./example"},
+    {:kino, "~> 0.17.0"}
+  ],
+  config: [
+    example:
+      [
+        {
+          ExampleWeb.Endpoint,
+            adapter: Bandit.PhoenixAdapter,
+            # The following causes Example.Endpoint.url() to be "http://localhost:5001"
+            http: [ip: {127, 0, 0, 1}, port: 5001],
+            server: true,
+            live_view: [signing_salt: "aaaaaaaa"],
+            secret_key_base: String.duplicate("a", 64)
+        },
+        {:iframe_height, "50px"}
+      ]
+  ]
+)
+```
+
+## Section
+
+This example shows a live view with a form.
+
+When submitted, the content of the form is logged.
+
+```elixir
+defmodule ExampleWeb.FormLive do
+  use Phoenix.LiveView, layout: {ExampleWeb.Layouts.Live, :live}
+  import ExampleWeb.CoreComponents
+
+  @impl true
+  def mount(_params, _session, socket) do
+    # https://hexdocs.pm/phoenix_live_view/1.1.11/Phoenix.Component.html#to_form/2
+    {
+      :ok,
+      assign(socket, form: to_form(%{"name" => ""}))
+    }
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.form for={@form} phx-submit="save" >
+      <.input field={@form[:name]} type="text" label="Name" style="border: 2px solid black;" />
+      <.button phx-disable-with="Saving...">Save</.button>                                                                                                   
+    </.form>
+    """
+  end
+
+  @impl true
+  def handle_event("save", params, socket) do
+    IO.inspect(params, label: "'save' event received params")
+    {:noreply, socket}
+  end
+end
+```
+
+```elixir
+Kino.start_child(ExampleWeb.Endpoint)
+```
+
+```elixir
+url = Path.join(ExampleWeb.Endpoint.url(), "/form")
+ExampleWeb.Iframe.new(url)
+```

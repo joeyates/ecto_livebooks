@@ -1,0 +1,101 @@
+# 2. Validation
+
+```elixir
+Mix.install(
+  [
+    {:example, ">= 0.0.0", path: "./example"},
+    {:ecto, "~> 3.13"},
+    {:kino, "~> 0.17.0"},
+    {:phoenix_ecto, "~> 4.6"}
+  ],
+  config: [
+    example: [
+      {
+        ExampleWeb.Endpoint,
+        [
+          # The following causes Example.Endpoint.url() to be "http://localhost:5001"
+          adapter: Bandit.PhoenixAdapter,
+          http: [ip: {127, 0, 0, 1}, port: 5001],
+          server: true,
+          live_view: [signing_salt: "aaaaaaaa"],
+          secret_key_base: String.duplicate("a", 64),
+          render_errors: [formats: [html: ExampleWeb.ErrorHTML]]
+        ]
+      },
+      {:iframe_height, "100px"}
+    ]
+  ]
+)
+```
+
+## Section
+
+```elixir
+defmodule Example.ExampleForm do
+  @moduledoc """
+  This is an Ecto schma that is **not** backed by a database table.
+
+  It is used to validate from input, only.
+  """
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  @primary_key false
+  embedded_schema do
+    field(:name, :string)
+  end
+
+  def changeset(attrs) do
+    %__MODULE__{}
+    |> cast(attrs, [:name])
+    |> validate_required([:name])
+  end
+end
+```
+
+```elixir
+defmodule ExampleWeb.ValidateLive do
+  use Phoenix.LiveView, layout: {ExampleWeb.Layouts.Live, :live}
+  import ExampleWeb.CoreComponents
+  alias Example.ExampleForm
+
+  @impl true
+  def mount(_params, _session, socket) do
+    changeset = ExampleForm.changeset(%{})
+    form = to_form(changeset, action: :validate)
+    {:ok, assign(socket, form: form)}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.form for={@form} id="example-form" phx-change="validate">
+      <.input field={@form[:name]} errors={@form[:name].errors} type="text" label="Name" style="border: 2px solid black;" />
+    </.form>
+    """
+  end
+
+  @impl true
+  def handle_event("validate", params, socket) do
+    IO.inspect(params, label: "'validate' event received params")
+    # N.B. "example_form" is derived from ExampleForm
+    %{"example_form" => attrs} = params
+    changeset = ExampleForm.changeset(attrs)
+    IO.inspect(changeset, label: "Validation result")
+    # N.B. `action: :validate` is necessary, otherwise changeset errors are not
+    # copied to the form's errors
+    form = to_form(changeset, action: :validate)
+    {:noreply, assign(socket, form: form)}                                                                                                                                                 
+  end
+end
+```
+
+```elixir
+Kino.start_child(ExampleWeb.Endpoint)
+```
+
+```elixir
+url = Path.join(ExampleWeb.Endpoint.url(), "/validate")
+ExampleWeb.Iframe.new(url)
+```
