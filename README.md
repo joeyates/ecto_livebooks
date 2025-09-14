@@ -9,7 +9,7 @@ The phoenix project is in './example'
 Run a specific livebook
 
 ```bash
-LIVEBOOK_HOME=`pwd` livebook server 3_creation.livemd
+LIVEBOOK_HOME=`pwd` livebook server FILE.livemd
 ```
 
 Then open http://localhost:8080 in your browser.
