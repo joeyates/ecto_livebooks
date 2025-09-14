@@ -18,7 +18,6 @@ Mix.install([
 ## Database
 
 ```elixir
-# https://hexdocs.pm/ecto/associations.html
 defmodule Example.Repo do
   use Ecto.Repo, otp_app: :example, adapter: Ecto.Adapters.SQLite3
 end
@@ -27,6 +26,8 @@ end
 ```elixir
 Kino.start_child(Example.Repo)
 
+Example.Repo.query!("DELETE FROM comments")
+Example.Repo.query!("DELETE FROM posts")
 Example.Repo.query!("DROP TABLE IF EXISTS posts")
 Example.Repo.query!("DROP TABLE IF EXISTS comments")
 
@@ -112,19 +113,4 @@ end
 ```elixir
 # Failed validation
 {:error, error_changeset} = Example.Context.create_post(%{})
-```
-
-## Associations 1: has_many - insert child as data
-
-```elixir
-# Create a parent together with its children
-
-params = %{
-  "title" => "Some post",
-  "comments" => [
-    %{"text" => "Nice"}
-  ]
-}
-
-{:ok, %Example.Context.Post{} = thing} = Example.Context.create_post(params)
 ```
