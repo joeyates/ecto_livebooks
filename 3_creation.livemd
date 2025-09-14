@@ -1,0 +1,130 @@
+# 3. Creation
+
+```elixir
+Mix.install([
+  {:ecto, "~> 3.13"},
+  {:ecto_sqlite3, "~> 0.21.0"},
+  {:kino, "~> 0.17.0"}
+],
+  config: [
+    example: [
+      {:ecto_repos, [Example.Repo]},
+      {Example.Repo, database: "./database.db"}
+    ]
+  ]
+)
+```
+
+## Database
+
+```elixir
+# https://hexdocs.pm/ecto/associations.html
+defmodule Example.Repo do
+  use Ecto.Repo, otp_app: :example, adapter: Ecto.Adapters.SQLite3
+end
+```
+
+```elixir
+Kino.start_child(Example.Repo)
+
+Example.Repo.query!("DROP TABLE IF EXISTS posts")
+Example.Repo.query!("DROP TABLE IF EXISTS comments")
+
+Example.Repo.query!("""
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT
+)
+""")
+
+Example.Repo.query!("""
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER REFERENCES posts(id),
+  text TEXT
+)
+""")
+```
+
+## Context
+
+```elixir
+defmodule Example.Context.Comment do
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  schema "comments" do                                                                                                                                                   
+    field(:text, :string)
+    belongs_to :post, Example.Context.Post
+  end
+                                                                                                                                                                       
+  def changeset(%__MODULE__{} = thing \\ %__MODULE__{}, attrs) do                                                                                                                                              
+    thing
+    |> cast(attrs, [:text])
+    |> validate_required([:text])
+  end
+end
+```
+
+```elixir
+defmodule Example.Context.Post do
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  alias Example.Context.Comment
+
+  schema "posts" do                                                                                                                                                   
+    field :title, :string
+    has_many :comments, Comment
+  end
+                                                                                                                                                                       
+  def changeset(%__MODULE__{} = thing \\ %__MODULE__{}, attrs) do                                                                                                                                              
+    thing
+    |> cast(attrs, [:title])
+    |> cast_assoc(:comments)
+    |> validate_required([:title])
+  end
+end
+```
+
+```elixir
+defmodule Example.Context do
+  alias Example.Context.Post
+  alias Example.Repo
+  
+  def create_post(attrs) do
+    attrs
+    |> Post.changeset()
+    |> Repo.insert()
+  end
+end
+```
+
+## Basic Usage
+
+```elixir
+# Successful insertion
+{:ok, %Example.Context.Post{} = thing} = Example.Context.create_post(%{"title" => "Foo"})
+```
+
+```elixir
+# Failed validation
+{:error, error_changeset} = Example.Context.create_post(%{})
+```
+
+## Associations 1: has_many - insert child as data
+
+```elixir
+# Create a parent together with its children
+
+params = %{
+  "title" => "Some post",
+  "comments" => [
+    %{"text" => "Nice"}
+  ]
+}
+
+{:ok, %Example.Context.Post{} = thing} = Example.Context.create_post(params)
+```
