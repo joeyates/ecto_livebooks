@@ -1,0 +1,284 @@
+# 5. Insert many_to_many
+
+```elixir
+Mix.install([
+  {:ecto, "~> 3.13"},
+  {:ecto_sqlite3, "~> 0.21.0"},
+  {:kino, "~> 0.17.0"}
+],
+  config: [
+    example: [
+      {:ecto_repos, [Repo]},
+      {Repo, database: ":memory:", pool_size: 1}
+    ]
+  ]
+)
+```
+
+## Introduction
+
+This example uses Post and Category as the two entities in a many_to_many relationship.
+
+Categories have unique names, so when we create Posts with associated categories,
+we have to only create the missing categories.
+
+## Database
+
+```elixir
+defmodule Repo do
+  use Ecto.Repo, otp_app: :example, adapter: Ecto.Adapters.SQLite3
+end
+```
+
+```elixir
+defmodule Kino.MigrationRunner do
+  alias Ecto.Migration.Runner
+  
+  def up(module) do
+    {:ok, runner_pid} =
+      Kino.start_child({
+        Runner,
+        {
+          self(),
+          Repo,
+          [],
+          module,
+          :forward,
+          :up,
+          %{level: :info, sql: :info}
+        }
+      })
+
+    Runner.metadata(runner_pid, [])
+    module.up()
+    Runner.flush()
+    Runner.stop()
+  end
+end
+```
+
+```elixir
+Kino.start_child(Repo)
+
+defmodule CreateTables do
+  use Ecto.Migration
+
+  def up do
+    create table(:posts) do
+      add(:title, :string)
+      timestamps()
+    end
+
+    create table(:categories) do
+      add(:name, :text)
+      timestamps()
+    end
+
+    create(unique_index(:categories, [:name]))
+
+    create table(:categories_posts, primary_key: false) do
+      add(:post_id, references(:posts))
+      add(:category_id, references(:categories))
+    end
+  end
+end
+
+Kino.MigrationRunner.up(CreateTables)
+```
+
+## Schemas
+
+```elixir
+defmodule Category do
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  schema "categories" do
+    field(:name, :string)
+    timestamps()
+  end
+
+  def changeset(%__MODULE__{} = category \\ %__MODULE__{}, attrs) do
+    category
+    |> cast(attrs, [:name])
+    |> validate_required([:name])
+  end
+end
+```
+
+```elixir
+defmodule Post do
+  use Ecto.Schema
+
+  import Ecto.Changeset
+  import Ecto.Query
+
+  schema "posts" do
+    field(:title, :string)
+    many_to_many(:categories, Category, join_through: "categories_posts", on_replace: :delete)
+    timestamps()
+  end
+
+  def changeset(%__MODULE__{} = post \\ %__MODULE__{}, attrs) do
+    post
+    |> cast(attrs, [:title])
+    |> put_assoc(:categories, parse_and_load_categories(attrs))
+    |> validate_required([:title])
+  end
+
+  # Adapted from https://hexdocs.pm/ecto/3.13.2/constraints-and-upserts.html#upserts-and-insert_all
+  defp parse_and_load_categories(%{"categories" => categories}) do
+    categories
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> insert_and_load_categories()
+  end
+
+  defp parse_and_load_categories(_attrs), do: []
+
+  defp insert_and_load_categories([]), do: []
+
+  defp insert_and_load_categories(categories) do
+    timestamp = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+
+    inserts =
+      Enum.map(
+        categories,
+        &%{
+          name: &1,
+          inserted_at: {:placeholder, :timestamp},
+          updated_at: {:placeholder, :timestamp}
+        }
+      )
+
+    {_inserted_count, nil} =
+      Repo.insert_all(
+        Category,
+        inserts,
+        placeholders: %{timestamp: timestamp},
+        on_conflict: :nothing
+      )
+
+    (category in Category)
+    |> from()
+    |> where([category], category.name in ^categories)
+    |> Repo.all()
+  end
+end
+```
+
+## Insert both ends of many_to_many
+
+```elixir
+import ExUnit.Assertions
+
+params = %{
+  "id" => nil,
+  "title" => "Create a post",
+  "categories" => "a category"
+}
+
+changeset = Post.changeset(params)
+
+# This returns nested changesets
+assert %Ecto.Changeset{
+  action: nil,
+  changes: %{
+    title: "Create a post",
+    categories: [
+      %Ecto.Changeset{
+        action: :update,
+        changes: %{},
+        data: %Category{}
+      }
+    ]
+  }, valid?: true
+} = changeset
+
+# An UPSERT and SELECT are run to create and load all the necessary categories.
+# This is done **when creating the changeset**.
+# Then, two INSERT queries are run inside a transaction,
+# one creates the Post, the other creates categories_posts.
+# The newly created Post is returned, with the categories association loaded
+{:ok, %Post{} = post} = Repo.insert(changeset)
+```
+
+## Full Example
+
+```elixir
+defmodule PostsContext do
+  @doc """
+  It inserts Posts
+
+    iex> import PostsContext
+    ...> {:ok, %Post{}} = create_post(%{"title" => "Title"})
+
+  It inserts associated categories
+
+    iex> import PostsContext
+    ...> clean_database()
+    ...> {:ok, %Post{} = post} = create_post(%{"title" => "Title", "categories" => "new category"})
+    ...> [%Category{name: "new category"}] = post.categories
+
+  It uses existing categories
+
+    iex> import PostsContext
+    ...> clean_database()
+    ...> {:ok, %Category{}} = create_category(%{"name" => "existing"})
+    ...> {:ok, %Post{} = post} = create_post(%{"title" => "Title", "categories" => "new category,existing"})
+    ...> sorted = Enum.sort_by(post.categories, & &1.id)
+    ...> [%Category{name: "existing"}, %Category{name: "new category"}] = sorted
+
+  It returns an error changeset with invalid data
+
+    iex> import PostsContext
+    ...> {:error, %Ecto.Changeset{valid?: false} = changeset} = create_post(%{"categories" => "new category"})
+    ...> [title: {"can't be blank", [validation: :required]}] = changeset.errors
+
+  It sets the changeset action
+
+    iex> import PostsContext
+    ...> {:error, %Ecto.Changeset{} = changeset} = create_post(%{"categories" => "new category"})
+    ...> :create = changeset.action
+
+  It rolls back categories created by Post.changeset/1 on error
+
+    iex> import PostsContext
+    ...> clean_database()
+    ...> {:error, _changeset} = create_post(%{"categories" => "new category"})
+    ...> [] = list_categories()
+  """
+  @spec create_post(map()) :: {:ok, Post.t()} | {:error, Changeset.t()}
+  def create_post(attrs) do
+    Repo.transact(fn ->
+      changeset = Post.changeset(attrs)
+
+      if changeset.valid? do
+        Repo.insert(changeset)
+      else
+        # Set the action so that frontend error reporting works correctly
+        {:error, %{changeset | action: :create}}
+      end
+    end)
+  end
+
+  def list_categories() do
+    Repo.all(Category)    
+  end
+
+  def create_category(attrs) do
+    attrs
+    |> Category.changeset()
+    |> Repo.insert()
+  end
+
+  def clean_database() do
+    Repo.query!("DELETE FROM categories_posts")
+    Repo.delete_all(Post)
+    Repo.delete_all(Category)
+  end
+end
+```

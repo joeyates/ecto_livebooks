@@ -1,0 +1,143 @@
+# 4. Insert Parent and Child (has_many/belongs_to)
+
+```elixir
+Mix.install([
+  {:ecto, "~> 3.13"},
+  {:ecto_sqlite3, "~> 0.21.0"},
+  {:kino, "~> 0.17.0"}
+],
+  config: [
+    example: [
+      {:ecto_repos, [Repo]},
+      {Repo, database: "./database.db"}
+    ]
+  ]
+)
+```
+
+## Database
+
+```elixir
+defmodule Repo do
+  use Ecto.Repo, otp_app: :example, adapter: Ecto.Adapters.SQLite3
+end
+```
+
+```elixir
+Kino.start_child(Repo)
+
+Repo.query!("DELETE FROM comments")
+Repo.query!("DELETE FROM posts")
+Repo.query!("DROP TABLE IF EXISTS posts")
+Repo.query!("DROP TABLE IF EXISTS comments")
+
+Repo.query!("""
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT
+)
+""")
+
+Repo.query!("""
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER REFERENCES posts(id),
+  text TEXT
+)
+""")
+```
+
+## Schemas
+
+```elixir
+defmodule Comment do
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  schema "comments" do
+    field(:text, :string)
+    belongs_to :post, Post
+  end
+                                                                   
+  def changeset(%__MODULE__{} = thing \\ %__MODULE__{}, attrs) do
+    thing
+    |> cast(attrs, [:text])
+    |> validate_required([:text])
+  end
+end
+```
+
+```elixir
+defmodule Post do
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  schema "posts" do
+    field :title, :string
+    has_many :comments, Comment
+  end
+                                                                   
+  def changeset(%__MODULE__{} = thing \\ %__MODULE__{}, attrs) do                                                                                                                                              
+    thing
+    |> cast(attrs, [:title])
+    |> cast_assoc(:comments)
+    |> validate_required([:title])
+  end
+end
+```
+
+## Add Children to an Existing Parent
+
+```elixir
+import ExUnit.Assertions
+
+{:ok, %Post{} = post} =
+  %{"title" => "First create a parent post"}
+  |> Post.changeset()
+  |> Repo.insert()
+
+new_comment = Ecto.build_assoc(post, :comments, text: "Add a comment afterwards")
+
+# build_assoc/3 returns the *child* struct, with the parent id and other attributes set
+# no changeset is constructed
+assert %Comment{post_id: post.id, text: "Add a comment afterwards"} == new_comment 
+
+Repo.insert(new_comment)
+```
+
+## Insert Parent and Children at the Same Time
+
+```elixir
+import ExUnit.Assertions
+# Create a parent together with its children
+# params -> parent changeset -> insert
+params = %{
+  "id" => nil,
+  "title" => "Create a post",
+  "comments" => [
+    %{"text" => "and a comment at the same time"}
+  ]
+}
+
+changeset = Post.changeset(params)
+
+# This returns nested changesets
+assert %Ecto.Changeset{
+  action: nil,
+  changes: %{
+    title: "Create a post",
+    comments: [
+      %Ecto.Changeset{
+        action: :insert,
+        changes: %{text: "and a comment at the same time"}
+      }
+    ]
+  }, valid?: true
+} = changeset
+
+# Two INSERT queries are run inside a transaction
+# The newly created Post is returned, with the comments association loaded
+{:ok, %Post{} = post} = Repo.insert(changeset)
+```
